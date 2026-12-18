@@ -66,6 +66,11 @@ The model was run on all 5400 generator values and compared with the tables the 
 | Into the Fire | 3 main + 5 extra, then the head-break reward | 1 |
 | Roll the Uroktor (same tables as Best the Lava Beasts!) | 3 main + 8 extra | 1 |
 | Big Game Hunting | 3 main + 2 extra + Subquest A + break | 1, and it is the value the previous cycle left |
+| The Princess's Pride (flag `0x02000000`) | 3 main + 3 extra, both starting with the list's first item | 1 (0 with the normal roll) |
+| Grudge Match: Qurupeco (arena, MH3SP event) | 3 main | 87-117 depending on the medal: consistent, not conclusive |
+
+Roll detection was also checked live on real play: the app saw each cleared quest's roll about 3 seconds after
+the end scene started, and no roll for failed or abandoned quests (end kinds 6 and 7).
 
 Replaying the same save state gives the same generator values on every cycle and the same rewards. Writing
 other values into the generator before the roll changed the rewards but barely the number of draws until the

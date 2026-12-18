@@ -5,11 +5,11 @@ An app for Monster Hunter Tri (Wii, Dolphin) that shows **the odds of every ques
 Dolphin's memory and tells you at once whether the item you're after came out, so retrying from a save state
 is quick.
 
-> **Status (v0.1.0):** the roll model reproduces real rolls exactly (three quests checked against the game's own
-> tables, one single generator value matching each). An earlier private prototype sometimes showed the previous
-> quest's rewards as the new ones: the game does not clear its reward tables when a quest starts. The app now
-> waits for the quest-end scene to pass the roll before showing anything. Not yet checked against a real roll:
-> the two special roll variants and the arena (modelled from the game's code, see [research.md](research.md)).
+> **Status (v0.2.0):** the roll model reproduces real rolls exactly: four quests checked against the game's own
+> tables, including the special "first item also in the extra box" variant, each matched by one single generator
+> value. v0.1.0 fixed a prototype bug (the previous quest's rewards shown as the new ones: the game does not clear
+> its reward tables when a quest starts). v0.2.0 adds a step-by-step guide in the window and shows the odds from
+> the start of the quest. The arena roll is consistent with a real roll but not proven by it.
 
 ![screenshot](app/docs/screenshot.png)
 
@@ -17,12 +17,15 @@ is quick.
 
 1. Download the file for your system from the [*Releases*](../../releases) page and run it (nothing to install).
 2. Start Monster Hunter Tri in Dolphin: the app connects by itself.
-3. On a quest it shows the goals you've completed, the skills that matter (Good / Great Luck, Bad / Horrible
+3. The box at the top, *What to do now*, always tells you the next step (quest, target, save state, roll).
+4. On a quest it shows the goals you've completed, the skills that matter (Good / Great Luck, Bad / Horrible
    Luck, Lucky Cat, Ultra Lucky Cat, read from your equipment and meal) and, for every item, the chance that it
-   comes out, in total and per reward box (main, extra, Subquest A, Subquest B).
-4. Click one or more items to make them your **target**: the app gives the chance per attempt and how many
+   comes out, in total and per reward box (main, extra, Subquest A, Subquest B). While the quest is on, the odds
+   assume you complete the main quest and the subquests still open; from the countdown on, they use the goals
+   you actually completed.
+5. Click one or more items (☐ → ☑) to make them your **target**: the app gives the chance per attempt and how many
    attempts that means on average.
-5. When the quest ends the app shows every reward rolled (main, extra, subquests, breaks, captures, other
+6. When the quest ends the app shows every reward rolled (main, extra, subquests, breaks, captures, other
    monsters), with **GOT IT** or **not there**, and counts your attempts on that quest.
 
 The interface and the item names are in the five languages of the European release: Italiano, English,

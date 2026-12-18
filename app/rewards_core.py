@@ -227,6 +227,7 @@ def read_quest(m, A):
         'table_sa': read_table(m, base + 0x60), 'table_sb': read_table(m, base + 0xC0),
         'main': bool(flags & 0x00800000) or state_ck() or picked(0), 'main_picked': picked(0),
         'sub_a': picked(1), 'sub_b': picked(2), 'has_sub': [el[1] != 0, el[2] != 0],
+        'sub_failed': [bool(el[1] & 0x40), bool(el[2] & 0x40)],
         'two_targets': rec_slots(m, rec), 'arena': bool(flags & 0x10),
     }
 
@@ -322,6 +323,20 @@ def chance_of(q, targets, luck=None, cat=None):  # arena: gold time assumed (as 
     return hit / float(len(CYCLE))
 
 
+def assume_goals(q):
+    """The quest as the odds should see it.  While the main goal is open, assume it and every open subquest get
+    completed (the rewards you can still get); once the main goal is done (the countdown), the subquests are final.
+    Returns (quest dict for the model, [main, sub A, sub B] assumed: True / False / None for no such goal)."""
+    a = dict(q)
+    main_done = q['main_picked']
+    a['main'] = a['main_picked'] = True
+    for k, key in ((0, 'sub_a'), (1, 'sub_b')):
+        if q['has_sub'][k] and not q[key] and not main_done and not q['sub_failed'][k]:
+            a[key] = True
+    goals = [True] + [a[key] if q['has_sub'][k] else None for k, key in ((0, 'sub_a'), (1, 'sub_b'))]
+    return a, goals
+
+
 class Watcher:
     """Turns successive RAM snapshots into what the app shows: the quest, the odds, and each roll once.
 
@@ -349,12 +364,13 @@ class Watcher:
             if new_roll:
                 self.last = ('', rolled, tg)
             return {'phase': 'idle', 'last': self.last}
-        key = (q['id'], luck, cat, q['main'], q['sub_a'], q['sub_b'], repr(q['list_a']), repr(q['list_b']),
+        qa, assumed = assume_goals(q)
+        key = (q['id'], luck, cat, qa['main'], qa['sub_a'], qa['sub_b'], repr(q['list_a']), repr(q['list_b']),
                repr(q['table_sa']), repr(q['table_sb']))
         if key != self._odds_key:
-            self._odds_key, self._odds = key, odds(q, luck, cat)
+            self._odds_key, self._odds = key, odds(qa, luck, cat)
         if (key, tg) != self._tkey:
-            self._tkey, self._tchance = (key, tg), chance_of(q, tg, luck, cat)
+            self._tkey, self._tchance = (key, tg), chance_of(qa, tg, luck, cat)
         if new_roll:
             t = self.tries.setdefault(q['id'], [0, 0])
             t[0] += 1
@@ -364,7 +380,8 @@ class Watcher:
         return {
             'phase': 'rolled' if done else ('failed' if s['failed'] else 'quest'),
             'quest': q['name'], 'qid': q['id'], 'arena': q['arena'],
-            'goals': [q['main'], q['sub_a'] if q['has_sub'][0] else None, q['sub_b'] if q['has_sub'][1] else None],
+            'goals': [q['main_picked'], q['sub_a'] if q['has_sub'][0] else None, q['sub_b'] if q['has_sub'][1] else None],
+            'assumed': assumed, 'subs_count': roll_kind(q) == 'all',
             'luck': luck, 'cat': cat, 'odds': self._odds, 'targets': tg, 'tchance': self._tchance,
             'rolled': rolled, 'tries': tuple(self.tries.get(q['id'], [0, 0])), 'new_roll': new_roll,
         }

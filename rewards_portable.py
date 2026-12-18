@@ -188,7 +188,7 @@ def read_quest(m, A):
     def state_ck():
         return any((f & 16 and (f & 1028 == 1028 or f & 1044 == 1044) for f in el))
     base = qw + 148 + 8
-    return {'id': qid, 'name': head[:44].split(b'\x00')[0].decode('utf-8', 'replace'), 'flags': flags, 'list_a': read_table(m, base, 11), 'list_b': read_table(m, base + 44, 11), 'table_sa': read_table(m, base + 96), 'table_sb': read_table(m, base + 192), 'main': bool(flags & 8388608) or state_ck() or picked(0), 'main_picked': picked(0), 'sub_a': picked(1), 'sub_b': picked(2), 'has_sub': [el[1] != 0, el[2] != 0], 'two_targets': rec_slots(m, rec), 'arena': bool(flags & 16)}
+    return {'id': qid, 'name': head[:44].split(b'\x00')[0].decode('utf-8', 'replace'), 'flags': flags, 'list_a': read_table(m, base, 11), 'list_b': read_table(m, base + 44, 11), 'table_sa': read_table(m, base + 96), 'table_sb': read_table(m, base + 192), 'main': bool(flags & 8388608) or state_ck() or picked(0), 'main_picked': picked(0), 'sub_a': picked(1), 'sub_b': picked(2), 'has_sub': [el[1] != 0, el[2] != 0], 'sub_failed': [bool(el[1] & 64), bool(el[2] & 64)], 'two_targets': rec_slots(m, rec), 'arena': bool(flags & 16)}
 
 def rec_slots(m, rec):
     b = m.read(rec + 788, 16)
@@ -259,6 +259,16 @@ def chance_of(q, targets, luck=None, cat=None):
             hit += 1
     return hit / float(len(CYCLE))
 
+def assume_goals(q):
+    a = dict(q)
+    main_done = q['main_picked']
+    a['main'] = a['main_picked'] = True
+    for k, key in ((0, 'sub_a'), (1, 'sub_b')):
+        if q['has_sub'][k] and (not q[key]) and (not main_done) and (not q['sub_failed'][k]):
+            a[key] = True
+    goals = [True] + [a[key] if q['has_sub'][k] else None for k, key in ((0, 'sub_a'), (1, 'sub_b'))]
+    return (a, goals)
+
 class Watcher:
 
     def __init__(self):
@@ -281,18 +291,19 @@ class Watcher:
             if new_roll:
                 self.last = ('', rolled, tg)
             return {'phase': 'idle', 'last': self.last}
-        key = (q['id'], luck, cat, q['main'], q['sub_a'], q['sub_b'], repr(q['list_a']), repr(q['list_b']), repr(q['table_sa']), repr(q['table_sb']))
+        qa, assumed = assume_goals(q)
+        key = (q['id'], luck, cat, qa['main'], qa['sub_a'], qa['sub_b'], repr(q['list_a']), repr(q['list_b']), repr(q['table_sa']), repr(q['table_sb']))
         if key != self._odds_key:
-            self._odds_key, self._odds = (key, odds(q, luck, cat))
+            self._odds_key, self._odds = (key, odds(qa, luck, cat))
         if (key, tg) != self._tkey:
-            self._tkey, self._tchance = ((key, tg), chance_of(q, tg, luck, cat))
+            self._tkey, self._tchance = ((key, tg), chance_of(qa, tg, luck, cat))
         if new_roll:
             t = self.tries.setdefault(q['id'], [0, 0])
             t[0] += 1
             if any((i in tg for lst in rolled.values() for i, _ in lst)):
                 t[1] += 1
             self.last = (q['name'], rolled, tg)
-        return {'phase': 'rolled' if done else 'failed' if s['failed'] else 'quest', 'quest': q['name'], 'qid': q['id'], 'arena': q['arena'], 'goals': [q['main'], q['sub_a'] if q['has_sub'][0] else None, q['sub_b'] if q['has_sub'][1] else None], 'luck': luck, 'cat': cat, 'odds': self._odds, 'targets': tg, 'tchance': self._tchance, 'rolled': rolled, 'tries': tuple(self.tries.get(q['id'], [0, 0])), 'new_roll': new_roll}
+        return {'phase': 'rolled' if done else 'failed' if s['failed'] else 'quest', 'quest': q['name'], 'qid': q['id'], 'arena': q['arena'], 'goals': [q['main_picked'], q['sub_a'] if q['has_sub'][0] else None, q['sub_b'] if q['has_sub'][1] else None], 'assumed': assumed, 'subs_count': roll_kind(q) == 'all', 'luck': luck, 'cat': cat, 'odds': self._odds, 'targets': tg, 'tchance': self._tchance, 'rolled': rolled, 'tries': tuple(self.tries.get(q['id'], [0, 0])), 'new_roll': new_roll}
 ''',
     'dolphin_mem': r'''import os, struct, sys
 MEM1_SIZE, MEM2_SIZE = (25165824, 67108864)
@@ -651,6 +662,8 @@ def show_quest(D, m, lang):
     print('   skills: ' + (', '.join(sk) or 'none that affects rewards'))
     if m['arena']:
         print('   arena: the odds are for a gold-medal time (with silver or no medal fewer items come out)')
+    names = [g for g, v in zip(goals, m['assumed']) if v and (g == goals[0] or m['subs_count'])]
+    print('   odds if you complete: ' + ', '.join(names) + '   ("any" = chance of getting it at least once)')
     print('   %-26s %8s  %s' % ('item', 'any', '  '.join('%10s' % LABEL[b] for b in BOXES)))
     for item, d in sorted(m['odds'].items(), key=lambda kv: (-kv[1].get('any', 0), kv[0])):
         mark = '*' if item in m['targets'] else ' '
@@ -673,7 +686,8 @@ def show_roll(D, rolled, targets, tries, lang):
         got = {i for lst in rolled.values() for i, _ in lst}
         hit = [i for i in targets if i in got]
         print('   >>> ' + ('GOT IT: ' + ', '.join(name(i) for i in hit) if hit else
-                           'not there: load the state and do something different during the countdown'))
+                           'not there: load the state (F1) and do something different during the countdown '
+                           '(move, attack, use an item)'))
     if tries:
         print('   attempts on this quest: %d, hits: %d' % tries)
     print('   (breaks, captures and other monsters are not included in the odds)')
@@ -723,8 +737,11 @@ def main():
                     show_quest(D, m, a.lang)
                     if ph == 'failed':
                         print('   the quest was not completed: no rewards')
+                    elif ph == 'quest' and not m['goals'][0]:
+                        print('   next: complete the quest; at "Main Quest complete!" make a save state (Shift+F1)')
                     elif ph == 'quest':
-                        print('   waiting for the roll...')
+                        print('   next: make the save state now if you haven\'t (Shift+F1), then wait for the roll '
+                              '(about 2 s after the countdown)')
                 if m['new_roll'] or a.once and ph == 'rolled':
                     show_roll(D, m['rolled'], m['targets'], m['tries'], a.lang)
             shown = key

@@ -57,6 +57,8 @@ def show_quest(D, m, lang):
     print('   skills: ' + (', '.join(sk) or 'none that affects rewards'))
     if m['arena']:
         print('   arena: the odds are for a gold-medal time (with silver or no medal fewer items come out)')
+    names = [g for g, v in zip(goals, m['assumed']) if v and (g == goals[0] or m['subs_count'])]
+    print('   odds if you complete: ' + ', '.join(names) + '   ("any" = chance of getting it at least once)')
     print('   %-26s %8s  %s' % ('item', 'any', '  '.join('%10s' % LABEL[b] for b in BOXES)))
     for item, d in sorted(m['odds'].items(), key=lambda kv: (-kv[1].get('any', 0), kv[0])):
         mark = '*' if item in m['targets'] else ' '
@@ -79,7 +81,8 @@ def show_roll(D, rolled, targets, tries, lang):
         got = {i for lst in rolled.values() for i, _ in lst}
         hit = [i for i in targets if i in got]
         print('   >>> ' + ('GOT IT: ' + ', '.join(name(i) for i in hit) if hit else
-                           'not there: load the state and do something different during the countdown'))
+                           'not there: load the state (F1) and do something different during the countdown '
+                           '(move, attack, use an item)'))
     if tries:
         print('   attempts on this quest: %d, hits: %d' % tries)
     print('   (breaks, captures and other monsters are not included in the odds)')
@@ -129,8 +132,11 @@ def main():
                     show_quest(D, m, a.lang)
                     if ph == 'failed':
                         print('   the quest was not completed: no rewards')
+                    elif ph == 'quest' and not m['goals'][0]:
+                        print('   next: complete the quest; at "Main Quest complete!" make a save state (Shift+F1)')
                     elif ph == 'quest':
-                        print('   waiting for the roll...')
+                        print('   next: make the save state now if you haven\'t (Shift+F1), then wait for the roll '
+                              '(about 2 s after the countdown)')
                 if m['new_roll'] or a.once and ph == 'rolled':
                     show_roll(D, m['rolled'], m['targets'], m['tries'], a.lang)
             shown = key
