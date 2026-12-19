@@ -5,11 +5,13 @@ An app for Monster Hunter Tri (Wii, Dolphin) that shows **the odds of every ques
 Dolphin's memory and tells you at once whether the item you're after came out, so retrying from a save state
 is quick.
 
-> **Status (v0.2.0):** the roll model reproduces real rolls exactly: four quests checked against the game's own
-> tables, including the special "first item also in the extra box" variant, each matched by one single generator
-> value. v0.1.0 fixed a prototype bug (the previous quest's rewards shown as the new ones: the game does not clear
-> its reward tables when a quest starts). v0.2.0 adds a step-by-step guide in the window and shows the odds from
-> the start of the quest. The arena roll is consistent with a real roll but not proven by it.
+> **Status (v0.2.1):** the roll model reproduces real rolls exactly: six quests checked against the game's own
+> tables, including the special "first item also in the extra box" variant and a Jhen Mohran quest with a
+> subquest, each matched by one single generator value. v0.1.0 fixed a prototype bug (the previous quest's rewards
+> shown as the new ones: the game does not clear its reward tables when a quest starts). v0.2.0 adds a
+> step-by-step guide in the window and shows the odds from the start of the quest; v0.2.1 fixes how quests whose
+> main goal is reached by the monster's state (Jhen Mohran) and the way back to the village are shown. The arena
+> roll is consistent with a real roll but not proven by it.
 
 ![screenshot](app/docs/screenshot.png)
 

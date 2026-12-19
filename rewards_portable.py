@@ -188,7 +188,7 @@ def read_quest(m, A):
     def state_ck():
         return any((f & 16 and (f & 1028 == 1028 or f & 1044 == 1044) for f in el))
     base = qw + 148 + 8
-    return {'id': qid, 'name': head[:44].split(b'\x00')[0].decode('utf-8', 'replace'), 'flags': flags, 'list_a': read_table(m, base, 11), 'list_b': read_table(m, base + 44, 11), 'table_sa': read_table(m, base + 96), 'table_sb': read_table(m, base + 192), 'main': bool(flags & 8388608) or state_ck() or picked(0), 'main_picked': picked(0), 'sub_a': picked(1), 'sub_b': picked(2), 'has_sub': [el[1] != 0, el[2] != 0], 'sub_failed': [bool(el[1] & 64), bool(el[2] & 64)], 'two_targets': rec_slots(m, rec), 'arena': bool(flags & 16)}
+    return {'id': qid, 'name': head[:44].split(b'\x00')[0].decode('utf-8', 'replace'), 'flags': flags, 'list_a': read_table(m, base, 11), 'list_b': read_table(m, base + 44, 11), 'table_sa': read_table(m, base + 96), 'table_sb': read_table(m, base + 192), 'main': bool(flags & 8388608) or state_ck() or picked(0), 'main_picked': picked(0), 'main_done': picked(0) or state_ck(), 'sub_a': picked(1), 'sub_b': picked(2), 'has_sub': [el[1] != 0, el[2] != 0], 'sub_failed': [bool(el[1] & 64), bool(el[2] & 64)], 'two_targets': rec_slots(m, rec), 'arena': bool(flags & 16)}
 
 def rec_slots(m, rec):
     b = m.read(rec + 788, 16)
@@ -221,7 +221,9 @@ def scene(m, A):
     return {'mode': r[0], 'seq': r[1], 'timer': struct.unpack('>h', r[4:6])[0], 'end': r[250]}
 
 def roll_done(sc):
-    return bool(sc) and sc['mode'] == 3 and (sc['end'] == 4) and (sc['seq'] > 0 or sc['timer'] > 60)
+    if not sc or sc['end'] != 4:
+        return False
+    return sc['mode'] == 4 or (sc['mode'] == 3 and (sc['seq'] > 0 or sc['timer'] > 60))
 
 def read_rolled(m, A, two_targets=False):
     for _ in range(10):
@@ -246,7 +248,7 @@ def snapshot(m):
     sc = scene(m, A)
     done = roll_done(sc)
     q = read_quest(m, A)
-    return {'frame': _u32(m, A['FRAME']), 'ch0': struct.unpack('>H', m.read(A['CH0'], 2))[0], 'quest': q, 'skills': read_skills(m, A), 'scene': sc, 'done': done, 'failed': bool(sc) and sc['mode'] == 3 and (sc['end'] != 4), 'rolled': read_rolled(m, A, bool(q and q['two_targets'])) if done else {}}
+    return {'frame': _u32(m, A['FRAME']), 'ch0': struct.unpack('>H', m.read(A['CH0'], 2))[0], 'quest': q, 'skills': read_skills(m, A), 'scene': sc, 'done': done, 'failed': bool(sc) and sc['mode'] in (3, 4) and (sc['end'] != 4), 'rolled': read_rolled(m, A, bool(q and q['two_targets'])) if done else {}}
 
 def chance_of(q, targets, luck=None, cat=None):
     t = set(targets)
@@ -261,7 +263,7 @@ def chance_of(q, targets, luck=None, cat=None):
 
 def assume_goals(q):
     a = dict(q)
-    main_done = q['main_picked']
+    main_done = q['main_done']
     a['main'] = a['main_picked'] = True
     for k, key in ((0, 'sub_a'), (1, 'sub_b')):
         if q['has_sub'][k] and (not q[key]) and (not main_done) and (not q['sub_failed'][k]):
@@ -277,6 +279,7 @@ class Watcher:
         self._was_done = False
         self._odds_key = self._odds = None
         self._tkey = self._tchance = None
+        self._phase, self._rolled = (None, {})
 
     def update(self, m, targets=()):
         s = snapshot(m)
@@ -288,6 +291,7 @@ class Watcher:
         new_roll = done and (not self._was_done)
         self._was_done = done
         if q is None:
+            self._phase = 'idle'
             if new_roll:
                 self.last = ('', rolled, tg)
             return {'phase': 'idle', 'last': self.last}
@@ -303,7 +307,12 @@ class Watcher:
             if any((i in tg for lst in rolled.values() for i, _ in lst)):
                 t[1] += 1
             self.last = (q['name'], rolled, tg)
-        return {'phase': 'rolled' if done else 'failed' if s['failed'] else 'quest', 'quest': q['name'], 'qid': q['id'], 'arena': q['arena'], 'goals': [q['main_picked'], q['sub_a'] if q['has_sub'][0] else None, q['sub_b'] if q['has_sub'][1] else None], 'assumed': assumed, 'subs_count': roll_kind(q) == 'all', 'luck': luck, 'cat': cat, 'odds': self._odds, 'targets': tg, 'tchance': self._tchance, 'rolled': rolled, 'tries': tuple(self.tries.get(q['id'], [0, 0])), 'new_roll': new_roll}
+        phase = 'rolled' if done else 'failed' if s['failed'] else 'quest'
+        if s['scene'] is None and self._phase in ('rolled', 'failed'):
+            phase = self._phase
+            rolled = self._rolled
+        self._phase, self._rolled = (phase, rolled)
+        return {'phase': phase, 'quest': q['name'], 'qid': q['id'], 'arena': q['arena'], 'goals': [q['main_done'], q['sub_a'] if q['has_sub'][0] else None, q['sub_b'] if q['has_sub'][1] else None], 'assumed': assumed, 'subs_count': roll_kind(q) == 'all', 'luck': luck, 'cat': cat, 'odds': self._odds, 'targets': tg, 'tchance': self._tchance, 'rolled': rolled, 'tries': tuple(self.tries.get(q['id'], [0, 0])), 'new_roll': new_roll}
 ''',
     'dolphin_mem': r'''import os, struct, sys
 MEM1_SIZE, MEM2_SIZE = (25165824, 67108864)
