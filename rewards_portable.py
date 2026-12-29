@@ -314,10 +314,11 @@ class Watcher:
         self._phase, self._rolled = (phase, rolled)
         return {'phase': phase, 'quest': q['name'], 'qid': q['id'], 'arena': q['arena'], 'goals': [q['main_done'], q['sub_a'] if q['has_sub'][0] else None, q['sub_b'] if q['has_sub'][1] else None], 'assumed': assumed, 'subs_count': roll_kind(q) == 'all', 'luck': luck, 'cat': cat, 'odds': self._odds, 'targets': tg, 'tchance': self._tchance, 'rolled': rolled, 'tries': tuple(self.tries.get(q['id'], [0, 0])), 'new_roll': new_roll}
 ''',
-    'dolphin_mem': r'''import os, struct, sys
+    'dolphin_mem': r'''import os, struct, sys, time
 MEM1_SIZE, MEM2_SIZE = (25165824, 67108864)
 MEM1_REGION = 33554432
 GAMES = {b'RMHP08': 'eu', b'RMHE08': 'us', b'RMHJ08': 'jp'}
+FRAME = {'eu': 2154146412, 'us': 2154137068}
 
 class Mem:
     game = None
@@ -408,7 +409,7 @@ def _linux_candidates():
         if 'dolphin-emu' in comm or comm in ('dolphin', 'dolphin-tool'):
             yield int(pid)
 
-def _linux_attach():
+def _linux_all():
     for pid in _linux_candidates():
         fds = '/proc/%d/fd' % pid
         try:
@@ -445,12 +446,13 @@ def _linux_attach():
             continue
         if gid in GAMES:
             m.game, m.region = (gid, GAMES[gid])
-            return m
-        m.close()
-    return None
+            yield m
+        else:
+            m.close()
 
 def _pick_mem2(m, mem1, candidates):
-    for b in [mem1 + 268435456] + [c for c in candidates if c != mem1 + 268435456]:
+    near = mem1 + 268435456
+    for b in sorted(candidates, key=lambda c: c != near) + ([] if near in candidates else [near]):
         m.base[2] = b
         try:
             m._raw(2, MEM2_SIZE - 4, 4)
@@ -462,7 +464,7 @@ def _pick_mem2(m, mem1, candidates):
     m.base[2] = None
     m.mem2_candidates = []
 
-def _win_attach():
+def _win_all():
     import ctypes
     from ctypes import wintypes as W
     k32 = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -526,9 +528,8 @@ def _win_attach():
             if addr >= 1 << 48:
                 break
         m = WinMem(h, None, None)
-        for base, size in regions:
-            if size != MEM1_REGION:
-                continue
+        mem2 = [b for b, s in regions if s == MEM2_SIZE]
+        for base in sorted((b for b, s in regions if s == MEM1_REGION), key=lambda b: b + 268435456 not in mem2):
             m.base[1] = base
             try:
                 gid = m._raw(1, 0, 6)
@@ -536,21 +537,23 @@ def _win_attach():
                 continue
             if gid in GAMES:
                 m.game, m.region = (gid, GAMES[gid])
-                _pick_mem2(m, base, [b for b, s in regions if s == MEM2_SIZE])
-                return m
-        k32.CloseHandle(h)
-    return None
+                _pick_mem2(m, base, mem2)
+                break
+        else:
+            k32.CloseHandle(h)
+            continue
+        yield m
 
-def _mac_attach():
+def _mac_all():
     import ctypes, subprocess
     libc = ctypes.CDLL('/usr/lib/libSystem.dylib')
     try:
         out = subprocess.run(['ps', '-axo', 'pid=,comm='], capture_output=True, text=True, timeout=3).stdout
     except Exception:
-        return None
+        return
     pids = [int(l.split(None, 1)[0]) for l in out.splitlines() if len(l.split(None, 1)) == 2 and 'dolphin' in l.split(None, 1)[1].lower()]
     if not pids:
-        return None
+        return
     try:
         me = ctypes.c_uint.in_dll(libc, 'mach_task_self_').value
     except ValueError:
@@ -583,7 +586,7 @@ def _mac_attach():
             if libc.mach_vm_read_overwrite(self.task, base + off, n, buf, ctypes.byref(got)) != 0:
                 raise OSError('mach_vm_read')
             return buf.raw
-    denied = False
+    denied, found = (False, 0)
     for pid in pids:
         task = task_t()
         if libc.task_for_pid(me, pid, ctypes.byref(task)) != 0:
@@ -608,18 +611,35 @@ def _mac_attach():
                 continue
             if gid in GAMES:
                 m.game, m.region = (gid, GAMES[gid])
-                _pick_mem2(m, base, [b for b, s in regions if s >= MEM2_SIZE and b != base])
-                return m
-    if denied:
+                _pick_mem2(m, base, [base + 268435456] + [b for b, s in regions if s >= MEM2_SIZE and b != base])
+                found += 1
+                yield m
+                break
+    if denied and (not found):
         raise PermissionError('task_for_pid')
-    return None
+
+def _frame(m):
+    try:
+        return m.u32(FRAME[m.region])
+    except Exception:
+        return None
 
 def attach():
     if os.name == 'nt':
-        return _win_attach()
-    if sys.platform == 'darwin':
-        return _mac_attach()
-    return _linux_attach()
+        found = list(_win_all())
+    elif sys.platform == 'darwin':
+        found = list(_mac_all())
+    else:
+        found = list(_linux_all())
+    if len(found) <= 1:
+        return found[0] if found else None
+    before = [_frame(m) for m in found]
+    time.sleep(0.2)
+    pick = next((m for m, f in zip(found, before) if f is not None and _frame(m) != f), found[0])
+    for m in found:
+        if m is not pick:
+            m.close()
+    return pick
 if __name__ == '__main__':
     m = attach()
     if not m:
